@@ -1,5 +1,7 @@
-import React, { useState, useRef } from 'react';
-import { Camera, Plus, Heart, Share2, Calendar, Video } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { Camera, Plus, Heart, Trash2, Calendar } from 'lucide-react';
+
+import { loadMemories, saveMemory, deleteMemory } from '../memories';
 
 const PLACEHOLDER_THUMBNAILS = {
   acorn: `data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="0 0 300 300"><rect width="300" height="300" fill="%23a8d5a3"/><circle cx="150" cy="120" r="40" fill="%238fbc8f"/><ellipse cx="150" cy="180" rx="20" ry="30" fill="%23654321"/><text x="150" y="250" text-anchor="middle" fill="%232d5016" font-size="20">🌰</text></svg>`,
@@ -25,95 +27,94 @@ const INITIAL_MEMORIES = [
 ];
 
 function formatDate(dateStr) {
-  return new Date(dateStr).toLocaleDateString('en-US', {
+  return new Date(dateStr + 'T12:00:00').toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
   });
 }
 
-function MemoryCard({ memory }) {
-  return (
-    <div className="group cursor-pointer">
-      <div className="bg-white/60 backdrop-blur-sm rounded-2xl overflow-hidden shadow-lg hover:shadow-2xl transition-all duration-300 border border-white/40 group-hover:scale-105">
-        <div className="aspect-square relative overflow-hidden">
-          <img
-            src={memory.thumbnail}
-            alt="Memory"
-            className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-          {memory.type === 'video' && (
-            <div className="absolute top-3 right-3 w-8 h-8 bg-white/80 rounded-full flex items-center justify-center">
-              <Video className="w-4 h-4 text-emerald-600" />
-            </div>
-          )}
-        </div>
-        <div className="p-4">
-          <span className="text-xs text-emerald-600 font-medium flex items-center space-x-1 mb-2">
-            <Calendar className="w-3 h-3" />
-            <span>{formatDate(memory.date)}</span>
-          </span>
-          <p className="text-sm text-gray-700 leading-relaxed">{memory.caption}</p>
-        </div>
-      </div>
-    </div>
-  );
+function Media({ file, thumbnail, className }) {
+  const [url, setUrl] = useState(null);
+  useEffect(() => {
+    if (!file) return;
+    const src = URL.createObjectURL(file);
+    setUrl(src);
+    return () => URL.revokeObjectURL(src);
+  }, [file]);
+
+  if (file && !url) return null;
+  if (file?.type.startsWith('video/')) {
+    return <video controls playsInline preload="metadata" src={url} className={className} />;
+  }
+  return <img src={url ?? thumbnail} alt={file?.name ?? ''} className={className} />;
 }
 
-function TimelineCard({ memory }) {
+function MemoryCard({ memory, timeline, onDelete }) {
   return (
-    <div className="bg-white/60 backdrop-blur-sm rounded-2xl p-6 shadow-lg border border-white/40">
-      <div className="flex items-start space-x-4">
-        <div className="w-20 h-20 rounded-xl overflow-hidden flex-shrink-0">
-          <img src={memory.thumbnail} alt="Memory" className="w-full h-full object-cover" />
-        </div>
-        <div className="flex-1">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm text-emerald-600 font-medium flex items-center space-x-1">
-              <Calendar className="w-4 h-4" />
-              <span>{formatDate(memory.date)}</span>
+    <article className="overflow-hidden rounded-2xl bg-white/80 shadow-md border border-white">
+      <div className={timeline ? 'sm:flex sm:items-center' : ''}>
+        <Media {...memory} className={timeline
+          ? 'w-full sm:w-60 h-48 object-contain bg-emerald-50'
+          : 'w-full aspect-square object-contain bg-emerald-50'} />
+        <div className="flex-1 min-w-0 p-4">
+          <div className="flex items-center justify-between text-sm text-emerald-800 mb-2">
+            <span className="flex items-center gap-2">
+              <Calendar size={15} />{formatDate(memory.date)}
             </span>
-            <button className="text-emerald-500 hover:text-emerald-600 transition-colors">
-              <Share2 className="w-4 h-4" />
-            </button>
+            {onDelete ? (
+              <button className="p-2 rounded-lg hover:bg-red-50 hover:text-red-800"
+                aria-label="Delete memory" onClick={() => onDelete(memory.id)}>
+                <Trash2 size={16} />
+              </button>
+            ) : <span>Example</span>}
           </div>
-          <p className="text-gray-700 leading-relaxed">{memory.caption}</p>
+          <p className="text-gray-700 whitespace-pre-wrap break-words">{memory.caption}</p>
         </div>
       </div>
-    </div>
+    </article>
   );
 }
 
 function AddMemoryModal({ onClose, onSave }) {
   const [caption, setCaption] = useState('');
-  const [preview, setPreview] = useState(null);
-  const [fileType, setFileType] = useState('image');
+  const [file, setFile] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
   const fileInputRef = useRef(null);
+  const dialog = useRef(null);
 
-  function handleFileChange(e) {
-    const file = e.target.files[0];
-    if (!file) return;
-    setFileType(file.type.startsWith('video') ? 'video' : 'image');
-    const reader = new FileReader();
-    reader.onload = (ev) => setPreview(ev.target.result);
-    reader.readAsDataURL(file);
-  }
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
 
-  function handleSave() {
-    if (!caption.trim()) return;
-    onSave({
-      id: Date.now(),
-      date: new Date().toISOString().split('T')[0],
-      caption,
-      type: fileType,
-      thumbnail: preview ?? PLACEHOLDER_THUMBNAILS.new,
-    });
+  async function handleSave() {
+    if (!caption.trim() || saving) return;
+    setSaving(true);
+    setError('');
+    const now = new Date();
+    const date = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+    try {
+      await onSave({
+        date: date.toISOString().slice(0, 10),
+        caption: caption.trim(),
+        file,
+        thumbnail: file ? null : PLACEHOLDER_THUMBNAILS.new,
+      });
+    } catch {
+      setSaving(false);
+      setError('Memory wasn’t saved. Check browser storage or try a smaller file.');
+    }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/20 backdrop-blur-sm">
-      <div className="bg-white/90 backdrop-blur-md rounded-3xl p-8 w-full max-w-md shadow-2xl border border-white/50">
+    <dialog ref={dialog} aria-label="Add memory" onCancel={event => {
+      event.preventDefault();
+      if (!saving) onClose();
+    }} className="rounded-3xl w-full max-w-md shadow-2xl backdrop:bg-black/30">
+      <fieldset disabled={saving} className="p-6 min-w-0">
         <h3 className="text-xl font-semibold text-emerald-800 mb-6 text-center">
           Capture Today's Magic ✨
         </h3>
@@ -132,20 +133,30 @@ function AddMemoryModal({ onClose, onSave }) {
               type="file"
               accept="image/*,video/*"
               className="hidden"
-              onChange={handleFileChange}
+              onChange={event => {
+                const next = event.target.files[0];
+                if (!next) return;
+                if (!/^(image|video)\//.test(next.type)) {
+                  setError('Choose a photo or video.');
+                  return;
+                }
+                setError('');
+                setFile(next);
+              }}
             />
-            {preview && (
-              <div className="w-full aspect-video rounded-xl overflow-hidden border border-emerald-200">
-                {fileType === 'video' ? (
-                  <video src={preview} controls className="w-full h-full object-cover" />
-                ) : (
-                  <img src={preview} alt="Preview" className="w-full h-full object-cover" />
-                )}
-              </div>
+            {file && (
+              <>
+                <Media file={file} className="w-full max-h-48 rounded-xl object-contain" />
+                <button className="text-sm text-emerald-800" onClick={() => {
+                  setFile(null);
+                  fileInputRef.current.value = '';
+                }}>Remove attachment</button>
+              </>
             )}
           </div>
 
-          <textarea
+          {error && <p role="alert" className="text-red-800">{error}</p>}
+          <textarea aria-label="Caption"
             value={caption}
             onChange={(e) => setCaption(e.target.value)}
             placeholder="What made this moment special? ✨"
@@ -160,27 +171,57 @@ function AddMemoryModal({ onClose, onSave }) {
               Maybe Later
             </button>
             <button
-              onClick={handleSave}
-              className="flex-1 py-3 bg-gradient-to-r from-emerald-400 to-teal-500 hover:from-emerald-500 hover:to-teal-600 text-white rounded-xl transition-all duration-200 shadow-lg"
+              disabled={!caption.trim() || saving} onClick={handleSave}
+              className="flex-1 py-3 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white rounded-xl transition-all duration-200 shadow-lg"
             >
-              Save Memory
+              {saving ? 'Saving…' : 'Save Memory'}
             </button>
           </div>
         </div>
-      </div>
-    </div>
+      </fieldset>
+    </dialog>
   );
 }
 
 export default function MemoryGarden() {
-  const [memories, setMemories] = useState(INITIAL_MEMORIES);
+  const [memories, setMemories] = useState([]);
+  const [status, setStatus] = useState('loading');
+  const [error, setError] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
   const [currentView, setCurrentView] = useState('grid');
 
-  function handleSaveMemory(memory) {
-    setMemories((prev) => [memory, ...prev]);
+  useEffect(() => {
+    let active = true;
+    loadMemories().then(rows => {
+      if (!active) return;
+      setMemories(rows);
+      setStatus('ready');
+    }).catch(() => {
+      if (active) setStatus('failed');
+    });
+    return () => { active = false; };
+  }, []);
+
+  async function handleSaveMemory(memory) {
+    const id = await saveMemory(memory);
+    setMemories(prev => [{ ...memory, id }, ...prev]);
+    setError('');
     setShowAddForm(false);
   }
+
+  async function handleDelete(id) {
+    if (!window.confirm('Permanently delete this memory and its attachment?')) return;
+    try {
+      await deleteMemory(id);
+      setMemories(prev => prev.filter(item => item.id !== id));
+      setError('');
+    } catch {
+      setError('Could not delete that memory. Try again.');
+    }
+  }
+
+  const examples = memories.length === 0;
+  const timeline = currentView === 'timeline';
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-emerald-50 via-sky-50 to-amber-50">
@@ -196,7 +237,7 @@ export default function MemoryGarden() {
 
       {/* Header */}
       <div className="relative z-10 p-6 bg-white/20 backdrop-blur-sm border-b border-white/30">
-        <div className="max-w-4xl mx-auto flex items-center justify-between">
+        <div className="max-w-4xl mx-auto flex flex-wrap gap-4 items-center justify-between">
           <div className="flex items-center space-x-3">
             <div className="w-10 h-10 bg-gradient-to-br from-emerald-400 to-teal-500 rounded-full flex items-center justify-center shadow-lg">
               <Heart className="w-5 h-5 text-white" fill="currentColor" />
@@ -215,8 +256,8 @@ export default function MemoryGarden() {
               {currentView === 'grid' ? '📅 Timeline' : '⊞ Grid'}
             </button>
             <button
-              onClick={() => setShowAddForm(true)}
-              className="px-6 py-2 bg-gradient-to-r from-emerald-400 to-teal-500 hover:from-emerald-500 hover:to-teal-600 text-white rounded-full font-medium transition-all duration-200 shadow-lg hover:shadow-xl flex items-center space-x-2"
+              disabled={status !== 'ready'} onClick={() => setShowAddForm(true)}
+              className="px-6 py-2 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white rounded-full font-medium transition-all duration-200 shadow-lg hover:shadow-xl flex items-center space-x-2"
             >
               <Plus className="w-4 h-4" />
               <span>Add Memory</span>
@@ -230,39 +271,24 @@ export default function MemoryGarden() {
           <AddMemoryModal onClose={() => setShowAddForm(false)} onSave={handleSaveMemory} />
         )}
 
-        {/* Grid view */}
-        {currentView === 'grid' && memories.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {memories.map((memory) => (
-              <MemoryCard key={memory.id} memory={memory} />
-            ))}
-          </div>
+        {error && <p role="alert" className="text-red-800">{error}</p>}
+        {status === 'loading' && <p>Opening your garden…</p>}
+        {status === 'failed' && (
+          <p role="alert">Couldn’t open your garden. Check browser storage permissions and reload.</p>
         )}
-
-        {/* Timeline view */}
-        {currentView === 'timeline' && memories.length > 0 && (
-          <div className="space-y-6">
-            {memories.map((memory) => (
-              <TimelineCard key={memory.id} memory={memory} />
-            ))}
-          </div>
-        )}
-
-        {/* Empty state */}
-        {memories.length === 0 && (
-          <div className="text-center py-20">
-            <div className="w-24 h-24 bg-emerald-100 rounded-full flex items-center justify-center mx-auto mb-6">
-              <Heart className="w-12 h-12 text-emerald-400" />
+        {status === 'ready' && (
+          <>
+            <p className="text-sm text-emerald-900 mb-5">
+              {examples && 'These examples disappear when you add your first memory. '}
+              Memories stay in this browser at this address. Clearing site data removes them.
+            </p>
+            <div className={timeline ? 'space-y-6' : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6'}>
+              {(examples ? INITIAL_MEMORIES : memories).map(memory => (
+                <MemoryCard key={memory.id} memory={memory} timeline={timeline}
+                  onDelete={examples ? null : handleDelete} />
+              ))}
             </div>
-            <h3 className="text-xl font-semibold text-emerald-800 mb-2">Your memory garden awaits</h3>
-            <p className="text-emerald-600 mb-6">Start capturing the magic of everyday moments ✨</p>
-            <button
-              onClick={() => setShowAddForm(true)}
-              className="px-8 py-3 bg-gradient-to-r from-emerald-400 to-teal-500 hover:from-emerald-500 hover:to-teal-600 text-white rounded-full font-medium transition-all duration-200 shadow-lg hover:shadow-xl"
-            >
-              Plant Your First Memory
-            </button>
-          </div>
+          </>
         )}
       </div>
 
